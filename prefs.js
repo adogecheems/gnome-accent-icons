@@ -10,48 +10,74 @@ import {schemaId, systemColors, readAccent} from './options.js';
 import {tint} from './tint.js';
 
 // Show the installed theme's artwork and update it live with the desktop.
-function addPreview(group, system) {
+function addPreview(group, system, settings) {
     const theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default());
     const box = new Gtk.Box({spacing: 18, halign: Gtk.Align.CENTER,
         margin_top: 12, margin_bottom: 12});
     const previews = [];
-    for (const name of ['org.gnome.Settings', 'org.gnome.Calculator',
-        'org.gnome.Nautilus', 'org.gnome.Calendar', 'utilities-terminal']) {
+    let signal, themeSignal, excludedSignal;
+    const load = (name, size) => {
         if (!theme.has_icon(name))
-            continue;
-        try {
-            const path = theme.lookup_icon(name, null, 80, 1, Gtk.TextDirection.NONE,
-                Gtk.IconLookupFlags.FORCE_REGULAR).get_file()?.get_path();
-            if (!path)
-                continue;
-            const source = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 80, 80, true);
-            const image = new Gtk.Image({pixel_size: 40});
-            box.append(image);
-            previews.push({source, image});
-            if (previews.length === 4)
-                break;
-        } catch (error) {
-            console.debug(`Accent Icons preview: ${error.message}`);
-        }
-    }
-    if (!previews.length)
-        return;
-    const update = () => {
-        const accent = readAccent(system);
-        for (const {source, image} of previews) {
-            const icon = tint(source, accent);
-            if (icon)
+            return null;
+        const icon = theme.lookup_icon(name, null, size, 1, Gtk.TextDirection.NONE,
+            Gtk.IconLookupFlags.FORCE_REGULAR);
+        const path = icon.get_icon_name()?.endsWith('-symbolic') ? null : icon.get_file()?.get_path();
+        return path ? GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, true) : null;
+    };
+    const show = () => {
+        const excluded = new Set(settings.get_strv('excluded'));
+        for (const {id, image, original, colored} of previews) {
+            const icon = excluded.has(id) ? original : colored ?? original;
+            if (!image.gicon || !icon.equal(image.gicon))
                 image.set_from_gicon(icon);
-            else
-                image.set_from_pixbuf(source);
         }
     };
-    let signal;
-    box.connect('map', () => {
-        signal = system.connect('changed', update);
+    const update = () => {
+        const accent = readAccent(system);
+        for (const preview of previews)
+            preview.colored = tint(preview.source, accent);
+        show();
+    };
+    const reload = () => {
+        for (const {image} of previews)
+            box.remove(image);
+        previews.length = 0;
+        const size = Math.min(384, Math.max(160, 128 * box.get_scale_factor()));
+        for (const name of ['org.gnome.Settings', 'org.gnome.Calculator',
+            'org.gnome.Nautilus', 'org.gnome.Calendar', 'org.gnome.Console', 'utilities-terminal']) {
+            try {
+                const source = load(name, size);
+                if (!source)
+                    continue;
+                const image = new Gtk.Image({pixel_size: 40});
+                box.append(image);
+                previews.push({id: name + '.desktop', source, image, original: Gio.ThemedIcon.new(name)});
+                if (previews.length === 4)
+                    break;
+            } catch (error) {
+                console.debug(`Accent Icons preview: ${error.message}`);
+            }
+        }
         update();
+    };
+    box.connect('notify::scale-factor', () => {
+        if (box.get_mapped())
+            reload();
     });
-    box.connect('unmap', () => system.disconnect(signal));
+    box.connect('map', () => {
+        themeSignal = theme.connect('changed', reload);
+        excludedSignal = settings.connect('changed::excluded', show);
+        signal = system.connect('changed', (_s, key) => {
+            if (key === 'accent-color' || key === 'color-scheme')
+                update();
+        });
+        reload();
+    });
+    box.connect('unmap', () => {
+        system.disconnect(signal);
+        settings.disconnect(excludedSignal);
+        theme.disconnect(themeSignal);
+    });
     group.add(box);
 }
 
@@ -71,7 +97,7 @@ export default class AccentIconsPreferences extends ExtensionPreferences {
         });
         page.add(group);
         if (system)
-            addPreview(group, system);
+            addPreview(group, system, settings);
 
         const apps = new Adw.PreferencesGroup({
             title: _('Keep original colors'),
