@@ -7,16 +7,16 @@ import Gdk from 'gi://Gdk';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {schemaId, systemColors, readAccent} from './options.js';
-import {isRound, outline} from './outline.js';
-import {compose} from './pipeline.js';
 import {tint} from './tint.js';
 
-// Only preview actual theme artwork of the requested shape.
-function addPreviews(rows, system) {
+// Show the installed theme's artwork and update it live with the desktop.
+function addPreview(group, system) {
     const theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default());
-    const previews = new Map();
-    for (const name of ['org.gnome.Settings', 'org.gnome.Calculator', 'org.gnome.clocks',
-        'org.gnome.Calendar', 'org.gnome.Nautilus', 'folder', 'utilities-terminal']) {
+    const box = new Gtk.Box({spacing: 18, halign: Gtk.Align.CENTER,
+        margin_top: 12, margin_bottom: 12});
+    const previews = [];
+    for (const name of ['org.gnome.Settings', 'org.gnome.Calculator',
+        'org.gnome.Nautilus', 'org.gnome.Calendar', 'utilities-terminal']) {
         if (!theme.has_icon(name))
             continue;
         try {
@@ -25,40 +25,34 @@ function addPreviews(rows, system) {
             if (!path)
                 continue;
             const source = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, 80, 80, true);
-            const a = outline(source);
-            if (!a)
-                continue;
-            const row = rows[Number(isRound(a))];
-            if (previews.has(row))
-                continue;
             const image = new Gtk.Image({pixel_size: 40});
-            row.add_prefix(image);
-            const update = () => {
-                const accent = row.active ? readAccent(system) : null;
-                const icon = compose(source, {accent, circleAccent: accent}, null, tint);
-                if (icon)
-                    image.set_from_gicon(icon);
-                else
-                    image.set_from_pixbuf(source);
-            };
-            row.connect('notify::active', update);
-            previews.set(row, update);
-            if (previews.size === rows.length)
+            box.append(image);
+            previews.push({source, image});
+            if (previews.length === 4)
                 break;
         } catch (error) {
             console.debug(`Accent Icons preview: ${error.message}`);
         }
     }
-    const refresh = () => {
-        for (const update of previews.values())
-            update();
+    if (!previews.length)
+        return;
+    const update = () => {
+        const accent = readAccent(system);
+        for (const {source, image} of previews) {
+            const icon = tint(source, accent);
+            if (icon)
+                image.set_from_gicon(icon);
+            else
+                image.set_from_pixbuf(source);
+        }
     };
     let signal;
-    rows[0].connect('map', () => {
-        signal = system.connect('changed', refresh);
-        refresh();
+    box.connect('map', () => {
+        signal = system.connect('changed', update);
+        update();
     });
-    rows[0].connect('unmap', () => system.disconnect(signal));
+    box.connect('unmap', () => system.disconnect(signal));
+    group.add(box);
 }
 
 export default class AccentIconsPreferences extends ExtensionPreferences {
@@ -72,29 +66,16 @@ export default class AccentIconsPreferences extends ExtensionPreferences {
         const group = new Adw.PreferencesGroup({
             title: _('System accent'),
             description: system
-                ? _('Change colors without reshaping icons. With Round Icons, shapes are applied first.')
+                ? _('Choose a color in Settings → Appearance. App icons follow your system accent automatically.')
                 : _('This desktop does not provide a system accent color. Icons will stay unchanged.'),
         });
         page.add(group);
-        const rows = [];
-        for (const [key, title] of [
-            ['follow-accent', _('Non-round icons and newly rounded icons')],
-            ['tint-circles', _('Existing round icons')],
-        ]) {
-            const row = new Adw.SwitchRow({title});
-            group.add(row);
-            rows.push(row);
-            if (system)
-                settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
-            else
-                row.sensitive = false;
-        }
         if (system)
-            addPreviews(rows, system);
+            addPreview(group, system);
 
         const apps = new Adw.PreferencesGroup({
             title: _('Keep original colors'),
-            description: _('Switch on to skip coloring for an app. Its shape settings are unaffected.'),
+            description: _('Turn on an app’s switch to keep its original colors.'),
         });
         page.add(apps);
         const excluded = new Set(settings.get_strv('excluded'));

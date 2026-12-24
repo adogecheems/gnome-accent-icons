@@ -1,7 +1,7 @@
 {
   "uuid": "accent-icons@gnome.mmoe.work",
   "name": "Accent Icons",
-  "description": "Apply the system accent to app icons without changing their shapes. Works independently or with Round Icons.\n让应用图标跟随系统强调色，保留图标轮廓。可单独启用或搭配 Round Icons。",
+  "description": "Bring the GNOME accent color to your app grid and dock. Choose a color in Settings → Appearance. Accent Icons uses nine fixed palettes, preserves multicolor logos and lets you keep the original colors of individual apps. Requires a desktop that provides a system accent color.\n\n让 GNOME 应用网格和 Dock 中的图标跟随系统强调色。在「设置 → 外观」中选择颜色，扩展会使用对应的预设色板，保留多色标志的主体。支持九套色板，可为指定应用保留原色。桌面未提供系统强调色时，图标保持原样。",
   "shell-version": [
     "45",
     "46",
@@ -11,7 +11,7 @@
     "50",
     "51"
   ],
-  "version": 1,
+  "version": 2,
   "settings-schema": "org.gnome.shell.extensions.accent-icons",
   "url": "https://github.com/adogecheems/gnome-accent-icons",
   "gettext-domain": "gnome-accent-icons"

@@ -6,13 +6,13 @@ Accent Icons brings the GNOME accent color to your app grid and dock. Choose a c
 
 ![Original icons, a pink accent in light mode and a blue accent in dark mode](docs/images/preview-en.png)
 
-Compare WeChat and Telegram. WeChat gets colored bubbles on a pale background. Telegram keeps its white paper plane and changes the background. A multicolor mark like Chrome can keep its original palette.
+WeChat gets deep pink bubbles on a pale background. Different shades keep the folds of the VS Code mark distinct. Chrome keeps its multicolor logo.
 
 ## Install
 
-[Upgrading from the older built-in color feature](docs/upgrade.md#english)
+[Upgrading from Accent Icons v1](docs/upgrade.md#english)
 
-Preferences are available in English and Simplified Chinese. The extension declares support for GNOME Shell 45–51 and has been tested on 51.2. **Your desktop must expose a system accent color.** If both color switches are unavailable, the extension leaves icons unchanged.
+Preferences are available in English and Simplified Chinese. The extension declares support for GNOME Shell 45–51 and has been tested on 51.2. **Your desktop must expose a system accent color.** Without one, icons stay unchanged.
 
 Download `accent-icons@gnome.mmoe.work.shell-extension.zip` from [Releases](https://github.com/adogecheems/gnome-accent-icons/releases/latest) and run this command in the download directory.
 
@@ -27,17 +27,13 @@ gnome-extensions enable accent-icons@gnome.mmoe.work
 gnome-extensions prefs accent-icons@gnome.mmoe.work
 ```
 
-## Choose which icons change color
+## How colors work
 
-Both round and non-round icons are eligible by default. Accent Icons uses contrast between the foreground and background to decide which areas to recolor. Switching between light and dark mode updates the palette automatically.
+Choose a color in **Settings → Appearance**. Each of the nine accents has a fixed palette of eight swatches. Apps share the same dark tones, accent, pastels and white. Preferences show examples from your current icon theme.
 
-| Goal | In Accent Icons preferences |
-| --- | --- |
-| Recolor only round icons | Turn off **Non-round icons and newly rounded icons** and leave **Existing round icons** on |
-| Keep the colors of existing round icons | Turn off **Existing round icons** |
-| Always keep one app's original colors | Search for the app and turn its switch **on** under **Keep original colors** |
-
-For example, to keep WeChat green, turn on its switch under **Keep original colors**. Turn it off to let WeChat follow the system accent again.
+- **Simple icons** use contrasting swatches for foreground and background to keep lettering and fine lines legible. Transparent edges stay intact.
+- **Multicolor logos** keep their artwork. Only a clearly separate, near-white background can take on a light tint. Photos and low-contrast designs may stay unchanged.
+- **Keep original colors** lets you exclude an app. Search for it in preferences and turn on its switch. Turn the switch off to resume automatic coloring.
 
 ## One accent across three icon themes
 

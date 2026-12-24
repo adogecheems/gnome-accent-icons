@@ -49,7 +49,7 @@ export class IconQueue {
         try {
             this._apply(target, result);
         } catch (error) {
-            console.debug(`Round Icons: ${error.message}`);
+            console.debug(`Accent Icons: ${error.message}`);
         }
     }
 
@@ -102,7 +102,7 @@ export class IconQueue {
         try {
             this._load(job.request, job.cancel, finish);
         } catch (error) {
-            console.debug(`Round Icons: ${error.message}`);
+            console.debug(`Accent Icons: ${error.message}`);
             finish(null, false);
         }
     }
