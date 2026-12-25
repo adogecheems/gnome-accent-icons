@@ -56,8 +56,10 @@ Accent Icons rendered these previews on its own. The artwork depends on your the
 
 ## Icon cache
 
-GNOME chooses the icon size. The extension reuses a display layer only when both the size and scale match. The grid can measure a new size immediately. Recently decoded originals can also serve other accents.
+GNOME chooses the icon size. Recently decoded originals can also serve other accents.
 
+- **Window previews** use a matching texture immediately when you open the overview. If no texture is ready, GNOME displays the original icon first. Processing starts after the transition, and closing the preview cancels queued work.
+- **Display** changes the content of each icon widget while preserving the original icon source and GNOME sizing. A cache of up to 256 textures and 16 MiB of pixels allows reuse when the artwork, size and scale match. Changing the icon theme or disabling the extension clears this cache.
 - **Memory** holds up to 256 results and 12 MiB of PNG data. A separate on-demand cache holds up to 128 decoded originals and 16 MiB of pixel data. Changing icon themes clears both.
 - **After sign-in** the extension checks artwork content, size, color scheme and rendering version. A disk hit can skip decoding and recoloring for common icons. Large files and embedded resources may require decoding first to verify the pixels.
 - **Disk storage** covers theme artwork, app icons under system icon directories and application PNGs matching the processing size. Only the rendered result or a marker to keep the original is saved. Ordinary local files and other temporary images stay in memory. Damaged PNGs are regenerated. The extension monitors theme icons referenced by symbolic links and their targets. In-memory icons over 4 MiB keep their original colors.
@@ -74,18 +76,21 @@ gjs -m tests/universal.js
 gjs -m tests/boundaries.js
 gjs -m tests/strokes.js
 gjs -m tests/queue.js
+gjs -m tests/display.js
 gjs -m tests/cache.js
 gjs -m tests/sources.js
 gjs -m tests/stress.js
 ./build.sh
 ```
 
-On a GNOME Shell installation with headless mode and system accents, run `tests/shell/run.sh` to check grid sizing, same-size refreshes, drag coordinates and folder animations. The test needs Bash, D-Bus and unzip. It uses a temporary directory and a private session.
+On a GNOME Shell installation with headless mode and system accents, run `tests/shell/run.sh` to check grid sizing, same-size refreshes, drag coordinates and folder animations. The test also verifies activation during a source change, recoloring of preloaded textures and restoration of the original on disable. The test needs Bash, D-Bus and unzip. It uses a temporary directory and a private session.
 
 With the pink and blue Tela-circle variants installed, run `gjs -m tests/native-accent.js` to compare icons that change color between variants. This optional test checks accent coverage, white symbols, separate color marks and alpha at three sizes. It skips the comparison when the reference themes are missing.
 
 Run `gjs -m tests/audit.js icons/*.svg` to check your own artwork. The audit scales each input to 80 pixels on its longest side, removes duplicates and checks alpha, dimensions and tonal range across nine accents in both light and dark modes. Warnings flag icons for visual inspection. Fine strokes and local contrast still need a visual check.
 
 Run `gjs -m tests/benchmark.js previous-source-directory icons/*.svg` to compare rendering speed. The script verifies identical output before alternating the two versions over eight rounds. It reports median batch time and the 95th percentile per icon, including PNG encoding and excluding file access and desktop display.
+
+See the [maintenance notes](docs/maintenance.md#maintenance-notes) for icon processing, cache invalidation, cleanup and maintainer responsibilities before submission.
 
 Code is licensed under [GPL-2.0-or-later](COPYING). Icons and trademarks in the previews belong to their respective owners.

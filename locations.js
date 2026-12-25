@@ -1,68 +1,138 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
-import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
-import * as Search from 'resource:///org/gnome/shell/ui/search.js';
-import * as Preview from 'resource:///org/gnome/shell/ui/windowPreview.js';
-import {AppIcon} from 'resource:///org/gnome/shell/ui/appDisplay.js';
 
-// Observe the app identity at the owning widget. Never scan arbitrary
-// St.Icons, search thumbnails, window clones or status buttons.
-export function observeLocations(hooks, track, release) {
-    const locations = [
-        [AppIcon, 'getDragActor', (actor, icon) =>
-            track(icon, actor.app?.get_id(), true)],
-        [AltTab.AppIcon, 'set_size', actor =>
-            track(actor.icon, actor.app?.get_id())],
-        [AltTab.WindowIcon, '_init', actor => {
-            for (const child of actor._icon?.get_children() ?? []) {
-                if (child instanceof St.Icon)
-                    track(child, actor.app?.get_id(), true);
+import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as AltTab from 'resource:///org/gnome/shell/ui/altTab.js';
+import {AppIcon, FolderIcon} from 'resource:///org/gnome/shell/ui/appDisplay.js';
+import {BaseIcon} from 'resource:///org/gnome/shell/ui/iconGrid.js';
+import {GridSearchResult, GridSearchResults, ListSearchResults} from 'resource:///org/gnome/shell/ui/search.js';
+import {WindowPreview} from 'resource:///org/gnome/shell/ui/windowPreview.js';
+import {WorkspaceLayout} from 'resource:///org/gnome/shell/ui/workspace.js';
+
+import {PreviewQueue} from './previews.js';
+
+export function createLocations(track, release) {
+    const previews = new PreviewQueue();
+    const hooks = new InjectionManager();
+    const providers = new Set();
+
+    function watch(actor, id, preview = false) {
+        if (id && actor instanceof St.Icon)
+            track(actor, id, preview ? previews : null);
+    }
+
+    function preview(owner) {
+        const app = Shell.WindowTracker.get_default().get_window_app(owner.metaWindow);
+        const icon = owner.get_children().find(child =>
+            child instanceof St.Icon && child.has_style_class_name('icon-dropshadow'));
+        watch(icon, app?.get_id(), true);
+    }
+
+    function provider(owner) {
+        const info = owner.provider.appInfo;
+        const icon = owner.providerInfo.get_child().get_first_child();
+        if (info?.get_icon())
+            watch(icon, info.get_id());
+    }
+
+    // The built-in applications section shares its parent with remote providers.
+    // Watch that container only, including providers reloaded after enable().
+    function observeProviders(parent) {
+        if (providers.has(parent))
+            return;
+        providers.add(parent);
+        // Clutter renamed actor-added to child-added after GNOME 45.
+        const signal = GObject.signal_lookup('child-added', parent.constructor.$gtype)
+            ? 'child-added' : 'actor-added';
+        parent.connectObject(signal, (_parent, section) => {
+            if (section instanceof ListSearchResults)
+                provider(section);
+        }, 'destroy', () => providers.delete(parent), hooks);
+    }
+
+    function scan() {
+        const stack = [global.stage];
+        while (stack.length) {
+            const actor = stack.pop();
+            if (actor instanceof BaseIcon) {
+                grid(actor);
+                continue;
             }
-        }],
-        [Preview.WindowPreview, '_init', actor => {
-            if (actor.metaWindow && actor._icon instanceof St.Icon) {
-                const app = Shell.WindowTracker.get_default().get_window_app(actor.metaWindow);
-                track(actor._icon, app?.get_id(), true);
-            }
-        }],
-        [Search.ListSearchResults, '_init', actor => {
-            const header = actor.providerInfo;
-            const info = header?.provider?.appInfo;
-            const icon = header?._content?.get_first_child();
-            if (icon instanceof St.Icon && icon.gicon && info?.get_icon()?.equal(icon.gicon))
-                track(icon, info.get_id(), true);
-        }],
-        [Search.GridSearchResult, '_init', actor => {
-            if (actor.provider?.id === 'applications' && actor.metaInfo?.id?.endsWith('.desktop'))
-                track(actor.icon?.icon, actor.metaInfo.id);
-        }],
-    ];
-    const observers = new Map();
-    function observe(actor, fn, result) {
-        try {
-            fn(actor, result);
-        } catch (error) {
-            console.debug(`Accent Icons: ${error.message}`);
+            if (actor instanceof WindowPreview)
+                preview(actor);
+            else if (actor instanceof AltTab.AppIcon)
+                watch(actor.icon, actor.app.get_id());
+            else if (actor instanceof AltTab.WindowIcon)
+                watch(actor.get_first_child().get_last_child(), actor.app?.get_id());
+            else if (actor instanceof ListSearchResults)
+                provider(actor);
+            else if (actor instanceof GridSearchResults)
+                observeProviders(actor.get_parent());
+            stack.push(...actor.get_children());
         }
     }
-    for (const [type, method, fn] of locations) {
-        if (typeof type?.prototype?.[method] !== 'function')
-            continue;
-        if (type !== AppIcon)
-            observers.set(type, fn);
-        hooks.overrideMethod(type.prototype, method, original => function (...args) {
-            // set_size replaces the bin child without destroying the old icon.
-            if (type === AltTab.AppIcon && this.icon)
-                release(this.icon);
-            const result = original.apply(this, args);
-            observe(this, fn, result);
-            return result;
-        });
+
+    function clear() {
+        previews.clear();
+        for (const parent of providers)
+            parent.disconnectObject(hooks);
+        providers.clear();
+        hooks.clear();
     }
-    return actor => {
-        const fn = observers.get(actor.constructor);
-        if (fn)
-            observe(actor, fn);
-    };
+
+    function appIcon(original) {
+        return function (...args) {
+            const actor = original.apply(this, args);
+            watch(actor, this.app?.get_id());
+            return actor;
+        };
+    }
+
+    function start() {
+        hooks.overrideMethod(BaseIcon.prototype, '_createIconTexture', original => function (size) {
+            original.call(this, size);
+            grid(this);
+        });
+        hooks.overrideMethod(AppIcon.prototype, 'getDragActor', appIcon);
+        hooks.overrideMethod(AltTab.WindowIcon.prototype, '_createAppIcon', appIcon);
+        hooks.overrideMethod(AltTab.AppIcon.prototype, 'set_size', original => function (size) {
+            const old = this.icon;
+            original.call(this, size);
+            // Shell unparents the previous switcher icon without destroying it.
+            if (old && old !== this.icon)
+                release(old);
+            watch(this.icon, this.app.get_id());
+        });
+        hooks.overrideMethod(WorkspaceLayout.prototype, 'addWindow', original => function (window, metaWindow) {
+            // Reuse a ready texture before the actor is parented and mapped.
+            preview(window);
+            return original.call(this, window, metaWindow);
+        });
+        scan();
+    }
+
+    function grid(base) {
+        let owner = base.get_parent();
+        while (owner && owner.icon !== base)
+            owner = owner.get_parent();
+
+        const actor = base.icon;
+        if (owner instanceof AppIcon) {
+            watch(actor, owner.app.get_id());
+        } else if (owner instanceof FolderIcon && actor instanceof St.Widget) {
+            const items = owner.view.getAllItems();
+            for (const [i, bin] of actor.get_children().entries()) {
+                if (bin instanceof St.Bin)
+                    watch(bin.child, items[i]?.id);
+            }
+        } else if (owner instanceof GridSearchResult && owner.provider.id === 'applications') {
+            const id = owner.metaInfo.id;
+            if (id.endsWith('.desktop'))
+                watch(actor, id);
+        }
+    }
+
+    return {start, clear};
 }

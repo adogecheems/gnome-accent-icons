@@ -63,7 +63,8 @@ gsettings set org.gnome.shell enabled-extensions "['$uuid','probe@local']"
 gnome-shell --headless --no-x11 --wayland-display test --virtual-monitor 1280x800 >shell.log 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
-for i in {1..300}; do
+# A software-rendered Shell can take most of 30 seconds to start under load.
+for i in {1..600}; do
     grep -Eq 'ACCENT_(PASS|FAIL)|JS ERROR|Gjs-CRITICAL' shell.log && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.1

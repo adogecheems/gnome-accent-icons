@@ -207,7 +207,6 @@ for (const [name, palette] of Object.entries(palettes)) {
     check(new Set(palette).size === 3, 'separate surface, ink and accent');
     for (const scheme of ['default', 'prefer-dark']) {
         const accent = readAccent({
-            settings_schema: {has_key: () => true},
             get_string: key => key === 'accent-color' ? name : scheme,
         });
         check(accent.name === name && accent.dark === (scheme === 'prefer-dark'), 'system settings');
