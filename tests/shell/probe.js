@@ -120,6 +120,20 @@ export default class Probe extends Extension {
             'Missing recolored fixture');
         checkLayout(96);
         const large = image();
+        const add = extension._queue.add;
+        let submitted = false;
+        extension._queue.add = function (...args) {
+            if (args[2]?.actor === base.icon)
+                submitted = true;
+            return add.apply(this, args);
+        };
+        try {
+            extension._icons.refresh();
+        } finally {
+            extension._queue.add = add;
+        }
+        if (submitted || image() !== large)
+            throw new Error('Unchanged fixture submitted again or replaced');
         // Shell may recreate the St.Icon or load its native child later.
         // The already colored content should survive both operations.
         const checkReuse = async (size, expected) => {

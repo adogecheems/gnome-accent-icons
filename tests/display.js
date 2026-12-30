@@ -209,4 +209,14 @@ for (const original of [null, blue]) {
     check(!calls && !waiting.handlers.size && !actor.handlers.size, 'Update survived display destruction');
 }
 
+{
+    const child = new Child(blue);
+    const actor = new Icon(child);
+    const display = new IconDisplay(actor, () => {});
+    display.show(pink);
+    display.destroy(false);
+    check(child.writes === 1, 'Repainted a disappearing actor');
+    check(!child.handlers.size && !actor.handlers.size, 'Destroy leaked a display listener');
+}
+
 print(checks + ' display checks passed');

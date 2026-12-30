@@ -22,11 +22,6 @@ export class Textures {
         return {key: `${size}:${scale}:${resourceScale}`, size, scale, resourceScale};
     }
 
-    lookup(actor, png) {
-        const record = this._entries.get(png)?.get(this._size(actor).key);
-        return record?.image ? this._reuse(record) : null;
-    }
-
     _reuse(record) {
         this._lru.delete(record);
         this._lru.add(record);
@@ -38,9 +33,8 @@ export class Textures {
         const {key, size, scale, resourceScale} = this._size(actor);
         const entries = this._entries.get(png) ?? new Map();
         let job = entries.get(key);
-        if (job && this._pending.get(actor) === job)
-            return;
-        this.cancel(actor);
+        if (!job || this._pending.get(actor) !== job)
+            this.cancel(actor);
         if (job?.image) {
             entry.display.show(this._reuse(job));
             return;
@@ -65,8 +59,18 @@ export class Textures {
         }
         job.targets.set(actor, entry);
         this._pending.set(actor, job);
-        if (job.loader.content)
+        if (job.loader.content) {
             this._finish(job, job.loader.content);
+        } else if (entry.previews || actor.mapped) {
+            // A native child can become ready while a new size is decoding.
+            // Use the same artwork until the exact texture is available.
+            for (const cached of entries.values()) {
+                if (cached.image) {
+                    entry.display.show(cached.image);
+                    break;
+                }
+            }
+        }
     }
 
     _finish(job, image) {

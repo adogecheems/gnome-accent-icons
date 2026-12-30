@@ -30,7 +30,12 @@ export default class AccentIcons extends Extension {
         St.TextureCache.get_default().connectObject('icon-theme-changed', () => this._reload(true), this);
         const reload = () => this._reload();
         this._context.connectObject('notify::scale-factor', reload, this);
-        this._system.connectObject('changed::accent-color', reload, 'changed::color-scheme', reload, this);
+        const colorsChanged = () => {
+            const next = readAccent(this._system);
+            if (this._timer || next?.name !== this._accent?.name || next?.dark !== this._accent?.dark)
+                this._reload();
+        };
+        this._system.connectObject('changed::accent-color', colorsChanged, 'changed::color-scheme', colorsChanged, this);
         // A partial activation can leave overrides and existing icons to restore.
         try {
             this._reset();
@@ -89,7 +94,6 @@ export default class AccentIcons extends Extension {
     _updateExclusions() {
         const previous = this._excluded;
         this._excluded = new Set(this._settings.get_strv('excluded'));
-        this._icons.invalidatePreviews();
         this._icons.refresh(({id}) => previous.has(id) !== this._excluded.has(id));
     }
 
@@ -113,7 +117,8 @@ export default class AccentIcons extends Extension {
             }
         }
         if (!identity) {
-            this._icons.submit(entry);
+            if (entry.target || entry.identity || entry.result)
+                this._icons.submit(entry);
             return;
         }
         if (this._timer)
@@ -122,6 +127,7 @@ export default class AccentIcons extends Extension {
         const appPng = icon instanceof Gio.BytesIcon &&
             entry.id.endsWith('.desktop') && isAppPng(icon, size);
         const key = `${size}:${accent.name}:${accent.dark}:${appPng ? 'app:' : ''}${identity}`;
-        this._icons.submit(entry, key, {icon, identity, appPng, size, accent});
+        if (entry.key !== key)
+            this._icons.submit(entry, key, {icon, identity, appPng, size, accent});
     }
 }

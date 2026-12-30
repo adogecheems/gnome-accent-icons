@@ -62,9 +62,9 @@ export class IconDisplay {
         this._shown = this._original = null;
     }
 
-    destroy() {
+    destroy(restore = true) {
         this._actor.disconnect(this._added);
-        this._unbind();
+        this._unbind(restore);
         this._actor = this._changed = null;
     }
 }

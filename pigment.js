@@ -56,7 +56,7 @@ function family(a) {
             bins[Math.round(hue(r, g, b, hi, d) / 5) % 72]++;
         }
     }
-    if (visible < 16 || colored < visible * .085)
+    if (visible < 16 || colored < visible * .07)
         return null;
     let best = 0, center = 0;
     for (let i = 0; i < 72; i++) {
@@ -72,15 +72,9 @@ function family(a) {
     for (let j = -4; j <= 4; j++)
         primary += bins[(center + j + 72) % 72];
     const other = colored - primary;
-    // The stronger the neutral framing, the less evidence we have to
-    // overwrite a second hue. Colorful artwork goes to exterior-only tint.
-    if (primary < visible * .08)
+    if (primary < visible * .035)
         return null;
     const open = perimeter > 5.35 * Math.sqrt(visible);
-    // A complex exposed silhouette with a separate hue is a logo, even
-    // if every scan line starts with the same color.
-    if (other > visible * .032 && open)
-        return {protect: true};
     const multiple = other > primary * .40 || other > visible * .235;
     return {angle: center * 5, visible, fraction: primary / visible, other: other / visible,
         open, multiple};
@@ -167,36 +161,61 @@ function samples({data, w, h, row, threshold}, group, field) {
         base: [best.r, best.g, best.b].map(v => Math.round(v / best.n))};
 }
 
+// Hue outliers include interpolated edges and shades. Require two distinct
+// families with solid interiors before changing an exposed or framed mark.
+function secondPaint({swatches, base}, group) {
+    const a = direction(base);
+    const colors = swatches.filter(s => spread(s.color) >= 40);
+    const second = colors.find(s => separation(direction(s.color), a) > 24);
+    if (!second)
+        return null;
+    const b = direction(second.color);
+    let firstArea = 0, secondArea = 0;
+    for (const {color, area} of colors) {
+        const h = direction(color);
+        const first = separation(a, h), next = separation(b, h);
+        if (Math.min(first, next) > 20)
+            return null;
+        if (first < next)
+            firstArea += area;
+        else
+            secondArea += area;
+    }
+    const small = Math.min(firstArea, secondArea), large = Math.max(firstArea, secondArea);
+    if (small < Math.max(.015, large * .08) || small + large < (group.fraction + group.other) * .50)
+        return null;
+    // A small status light beside a larger neutral glyph is an accessory.
+    // Two little colored bars on a detailed neutral illustration are, too.
+    const neutrals = swatches.filter(s => spread(s.color) < 40 && s.area > small);
+    if ((neutrals.length && small < large * .30) || neutrals.length > 2)
+        return null;
+    return second.color;
+}
+
 export function paintProfile(a, field) {
     const group = family(a);
     if (!group)
         return null;
-    if (group.protect)
-        return group;
-    if (group.multiple && (!field || spread(field) < 40 || group.fraction < .40))
-        return {exterior: true};
     const sample = samples(a, group, field);
-    if (!sample)
-        return group.multiple ? {exterior: true} : null;
-    const {base, swatches} = sample;
-    // Some two-tone designs use a lighter neighboring hue for the
-    // lettering. Verify the field and both fills before treating the pair
-    // as one family. Disconnected multicolor artwork stays protected.
-    if (group.multiple) {
-        const other = swatches.find(s => spread(s.color) > 40 && difference(s.color, field) > 30);
-        const primary = swatches.find(s => difference(s.color, field) < 7);
-        if (!primary || !other || primary.area + other.area < .78 ||
-            separation(direction(field), direction(other.color)) > 38 ||
-            level(other.color) - level(field) < 48)
-            return {exterior: true};
-        return {base: field, swatches, high: other.color};
+    if (sample && !sample.gradient && group.other >= .015) {
+        const duo = secondPaint(sample, group);
+        if (duo)
+            return {...sample, duo, field};
     }
+    if (group.fraction < .08 || group.fraction + group.other < .085)
+        return null;
+    if (group.open && group.other > .032)
+        return {protect: true};
+    if (group.multiple)
+        return {exterior: true};
+    if (!sample)
+        return null;
+    const {base, swatches} = sample;
     const whiteField = field && Math.min(...field) > 244 &&
         swatches.some(s => difference(s.color, field) <= 5 && s.area > .42);
     const outside = field && spread(field) > 38 &&
         separation(direction(field), group.angle) < 21;
-    // Two independent marks on a neutral panel may be a multicolor
-    // symbol. Require a clear leading paint, or preserve the whole symbol.
+    // Ambiguous artwork can still have a clear exterior surface.
     const chromatic = swatches.filter(s => spread(s.color) >= 40);
     const paleField = outside && Math.min(...field) > 160;
     if (paleField && group.other > .035 ||
@@ -343,6 +362,38 @@ function vivid(c) {
     const boost = .28 * clamp((spread(c) - 46) / 76);
     const y = level(c);
     return c.map(v => Math.max(0, Math.min(255, v + (v - y) * boost)));
+}
+
+// Reserve contrast for the surrounding paper or dark backing. Assign two
+// distinct tones even when the original paints have the same luminance.
+function duoMapper({base, duo, swatches, field}, palette, dark) {
+    const [paper, ink] = palette;
+    const face = accentFace(palette, dark);
+    const [low, high] = level(base) <= level(duo) ? [base, duo] : [duo, base];
+    const nearBlack = swatches.some(s => spread(s.color) < 40 && level(s.color) < 105);
+    const nearWhite = swatches.some(s => spread(s.color) < 40 && level(s.color) > 190);
+    const shadow = nearBlack ? mix(ink, face, nearWhite ? .54 : 1) : ink;
+    const shine = nearWhite ? mix(face, paper, nearBlack ? .32 : 0) : paper;
+    const left = direction(low), right = direction(high);
+    function map(c) {
+        if (spread(c) < 32) {
+            if (field && difference(field, c) < 4)
+                return level(c) < 128 ? ink : paper;
+            if (minimum(c) >= 245)
+                return white;
+            return level(c) < 128 ? mix(c, ink, .50) : mix(c, paper, .75);
+        }
+        const hue = direction(c);
+        const dl = separation(hue, left), dr = separation(hue, right);
+        if (Math.min(dl, dr) > 24)
+            return c;
+        const lower = dl < dr;
+        const delta = level(c) - level(lower ? low : high);
+        return mix(lower ? shadow : shine, delta < 0 ? [12, 9, 18] : white, clamp(Math.abs(delta) / 160));
+    }
+    const fills = swatches.map(({color}) => ({color, out: map(color)}));
+    const interpolate = transitions(fills);
+    return c => interpolate(c) ?? map(c);
 }
 
 function mapper({base, swatches, whiteField, gradient, high, panel, coverage}, palette, dark) {
@@ -569,7 +620,7 @@ function limits(levels, count) {
 }
 
 export function paintIcon(buf, profile, palette, dark, threshold = 128) {
-    const transform = mapper(profile, palette, dark);
+    const transform = profile.duo ? duoMapper(profile, palette, dark) : mapper(profile, palette, dark);
     const data = buf.get_pixels().slice();
     const {width, height, rowstride} = buf;
     const colors = new Map();

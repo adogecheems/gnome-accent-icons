@@ -3,7 +3,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 // Bump whenever an identical pixel input could produce a different result.
-const RENDER_VERSION = 1;
+const RENDER_VERSION = 2;
 const SHA256 = GLib.ChecksumType.SHA256;
 const LOW = GLib.PRIORITY_LOW;
 const MAX_FILE = 768 * 1024;

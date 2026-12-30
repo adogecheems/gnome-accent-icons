@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import {IconDisplay} from './display.js';
 import {createLocations} from './locations.js';
 import {Textures} from './textures.js';
 
-const previewLimit = 128;
+const indexLimit = 256;
+const same = (icon, other) => icon === other || !!(icon && other && icon.equal(other));
 
 export class IconBindings {
     constructor(queue, request) {
@@ -17,6 +19,8 @@ export class IconBindings {
         this.textures = new Textures();
         this._index = new Map();
         this._pngs = new WeakMap();
+        this._unsettled = new Set();
+        this._idle = 0;
         this._childSignal = St.Icon.find_property('first-child') ? 'notify::first-child' : 'actor-added';
     }
 
@@ -37,27 +41,45 @@ export class IconBindings {
             entry.initial = existing;
             this._pngs.set(existing, new WeakRef(entry.source));
         }
+        if (entry.source instanceof Gio.BytesIcon)
+            this._observeChild(entry);
+        entry.changed = actor.connect_after('notify::gicon', () => {
+            const source = actor.gicon;
+            if (source === entry.source)
+                return;
+            this._forgetInitial(entry);
+            const old = this._input(entry);
+            entry.source = source;
+            if (same(old, this._input(entry))) {
+                if (entry.result)
+                    this._paint(entry);
+                else if (!entry.target && !entry.key)
+                    this._start(entry);
+                return;
+            }
+            this._cancel(entry);
+            entry.display?.clear();
+            entry.result = entry.identity = entry.key = null;
+            if (source instanceof Gio.BytesIcon)
+                this._observeChild(entry);
+            this._start(entry);
+        });
+        entry.destroy = actor.connect('destroy', () => this._release(actor, false));
+        this._start(entry, true);
+    }
+
+    _observeChild(entry) {
+        if (entry.display)
+            return;
+        const {actor} = entry;
         entry.display = new IconDisplay(actor, child => {
             this._forgetInitial(entry);
             const icon = actor.gicon;
             if (icon instanceof Gio.BytesIcon && child.content instanceof St.ImageContent)
                 this._pngs.set(child.content, new WeakRef(icon));
             if (icon === entry.source && entry.result)
-                this.textures.paint(entry);
+                this._paint(entry);
         }, this._childSignal);
-
-        entry.changed = actor.connect_after('notify::gicon', () => {
-            if (actor.gicon === entry.source)
-                return;
-            this._forgetInitial(entry);
-            this._cancel(entry);
-            entry.display.clear();
-            entry.source = actor.gicon;
-            entry.result = null;
-            this._start(entry);
-        });
-        entry.destroy = actor.connect('destroy', () => this._release(actor));
-        this._start(entry);
     }
 
     _forgetInitial(entry) {
@@ -72,33 +94,55 @@ export class IconBindings {
         return this._pngs.get(entry.source)?.deref() ?? entry.source;
     }
 
-    _start(entry) {
+    _paint(entry) {
+        this._observeChild(entry);
+        this.textures.paint(entry);
+    }
+
+    _start(entry, initial = false) {
         const {actor, id, previews} = entry;
         const icon = this._input(entry);
-        if (!previews) {
-            this._request(entry, icon);
-            return;
-        }
-
         const saved = this._index.get(id);
         const previous = saved?.original ?? saved?.image?.deref();
-        if (previous && icon?.equal(previous)) {
+        if (previous && same(icon, previous)) {
             const result = saved.result?.deref();
-            const image = result && this.textures.lookup(actor, result);
-            if (image || !saved.result) {
-                previews.cancel(actor);
+            if (result || !saved.result) {
+                previews?.cancel(actor);
                 entry.identity = saved.identity;
+                entry.key = saved.key;
                 entry.result = result;
-                if (image)
-                    entry.display.show(image);
+                if (result)
+                    this._paint(entry);
                 return;
             }
         }
 
-        previews.schedule(actor, () => this._request(entry, this._input(entry)));
+        if (previews)
+            previews.schedule(actor, () => this._request(entry, this._input(entry)));
+        else if (initial && saved?.image && !same(icon, previous))
+            this._defer(entry);
+        else
+            this._request(entry, icon);
+    }
+
+    // A factory can replace the theme icon with its final image before it
+    // returns. Do not recolor the intermediate source on each rebuild.
+    _defer(entry) {
+        this._unsettled.add(entry);
+        if (this._idle)
+            return;
+        this._idle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._idle = 0;
+            for (const pending of this._unsettled) {
+                this._unsettled.delete(pending);
+                this._start(pending);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _cancel(entry) {
+        this._unsettled.delete(entry);
         if (entry.target) {
             this._queue.remove(entry.target.key, entry.target);
             entry.target = null;
@@ -106,7 +150,7 @@ export class IconBindings {
         this.textures.cancel(entry.actor);
     }
 
-    _release(actor) {
+    _release(actor, restore = true) {
         const entry = this.entries.get(actor);
         if (!entry)
             return;
@@ -115,15 +159,16 @@ export class IconBindings {
         this._cancel(entry);
         actor.disconnect(entry.changed);
         actor.disconnect(entry.destroy);
-        entry.display.destroy();
+        entry.display?.destroy(restore);
     }
 
     submit(entry, key = null, request = null) {
         this._cancel(entry);
+        entry.key = key;
         entry.result = null;
         entry.identity = request?.identity;
         if (!request) {
-            entry.display.clear();
+            entry.display?.clear();
             return;
         }
         entry.target = {actor: entry.actor, key};
@@ -132,50 +177,69 @@ export class IconBindings {
 
     deliver(target, result, cacheable) {
         const entry = this.entries.get(target.actor);
-        if (entry?.target !== target || entry.source !== target.actor.gicon)
+        if (entry?.target !== target)
             return;
         entry.target = null;
+        // notify::gicon may still be frozen. Do not mark a discarded
+        // completion as a hit when the new source has the same key.
+        if (entry.source !== target.actor.gicon) {
+            entry.key = null;
+            return;
+        }
         entry.result = result;
         if (cacheable) {
-            if (!this._index.has(entry.id) && this._index.size >= previewLimit)
+            if (!this._index.has(entry.id) && this._index.size >= indexLimit)
                 this._index.delete(this._index.keys().next().value);
             const icon = this._input(entry);
             // Retain light source descriptors without pinning PNGs or GPU textures.
-            const saved = {identity: entry.identity, result: result && new WeakRef(result)};
+            const saved = {id: entry.id, key: target.key, identity: entry.identity, result: result && new WeakRef(result)};
             if (icon instanceof Gio.BytesIcon || icon instanceof St.ImageContent)
                 saved.image = new WeakRef(icon);
             else
                 saved.original = icon;
             this._index.set(entry.id, saved);
         } else {
+            entry.key = null;
             this._index.delete(entry.id);
         }
         if (result)
-            this.textures.paint(entry);
+            this._paint(entry);
         else
-            entry.display.clear();
+            entry.display?.clear();
     }
 
     invalidatePreviews() {
         this._index.clear();
+        for (const entry of this.entries.values())
+            entry.key = null;
     }
 
     refresh(matches = null) {
+        if (matches) {
+            for (const [id, saved] of this._index) {
+                if (matches(saved))
+                    this._index.delete(id);
+            }
+        }
         for (const entry of this.entries.values()) {
-            if (matches && !matches(entry))
-                continue;
+            if (matches) {
+                if (!matches(entry))
+                    continue;
+                entry.key = null;
+            }
             if (!entry.previews?.has(entry.actor))
                 this._request(entry, this._input(entry));
         }
     }
 
     artworkChanged(ids) {
-        this.invalidatePreviews();
         this._queue.invalidate(ids);
         this.refresh(entry => ids.has(entry.identity));
     }
 
     destroy() {
+        if (this._idle)
+            GLib.Source.remove(this._idle);
         this._locations.clear();
         for (const actor of this.entries.keys())
             this._release(actor);

@@ -196,6 +196,42 @@ const duet = fixture(64, 64, (x, y) => x >= 12 && x < 52 && y >= 12 && y < 52 ?
 const two = decode(tint(duet, {name: 'pink'})).get_pixels();
 check(contrast(rgbAt(two, 30, 30), rgbAt(two, 4, 4)) > 85 &&
     rgbAt(two, 30, 30)[0] > rgbAt(two, 30, 30)[2], 'bright related ink still legible');
+// Two disconnected, equally bright paints, then the same paints on a
+// panel. The narrow blended seam represents coverage, not a third hue.
+const red = [235, 35, 35, 255], blue = [18, 80, 226, 255];
+const pair = fixture(64, 64, (x, y) => {
+    if (x < 8 || x >= 56 || y < 8 || y >= 56)
+        return paper;
+    if (x === 32)
+        return [127, 58, 131, 255];
+    return x < 32 ? red : blue;
+});
+const split = fixture(64, 64, (x, y) => {
+    if (y < 8 || y >= 56 || x < 8 || x >= 56 || (x >= 24 && x < 40))
+        return [0, 0, 0, 0];
+    return x < 32 ? red : blue;
+});
+const smallPair = fixture(64, 64, (x, y) =>
+    x >= 12 && x < 52 && y >= 26 && y < 34 ? (x < 32 ? red : blue) : ground);
+for (const input of [split, pair, smallPair]) {
+    for (const dark of [false, true]) {
+        for (const name of Object.keys(palettes)) {
+            const data = decode(tint(input, {name, dark})).get_pixels();
+            const left = rgbAt(data, 15, 30), right = rgbAt(data, 45, 30);
+            check(left.join() !== '235,35,35' && right.join() !== '18,80,226', 'both paints follow accent');
+            const l = luminance(left), r = luminance(right);
+            check((Math.max(l, r) + .05) / (Math.min(l, r) + .05) > 2.2,
+                'similar luminance still gives distinct tones ' + name);
+            if (input === split)
+                check(data[3] === 0, 'open silhouette stays transparent');
+            if (input === pair) {
+                check(rgbAt(data, 5, 5).join() !== '255,255,255', 'duotone panel follows accent');
+                check(rgbAt(data, 32, 30).every((v, k) => Math.abs(v - (left[k] + right[k]) / 2) < 3),
+                    'dual paint edge interpolated');
+            }
+        }
+    }
+}
 const photo = fixture(64, 64, (x, y) => {
     const k = (x * 89 + y * 31 + x * y * 11) % 150;
     return [k + 60, k + 43, k + 106, 255];
