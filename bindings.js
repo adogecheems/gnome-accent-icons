@@ -36,13 +36,14 @@ export class IconBindings {
         this.entries.set(actor, entry);
         // An existing child may still show the previous source. Its
         // association lasts only until Shell supplies a fresh child.
-        const existing = entry.source instanceof Gio.BytesIcon && actor.get_first_child()?.content;
-        if (existing instanceof St.ImageContent && !this._pngs.has(existing)) {
-            entry.initial = existing;
-            this._pngs.set(existing, new WeakRef(entry.source));
-        }
-        if (entry.source instanceof Gio.BytesIcon)
+        if (entry.source instanceof Gio.BytesIcon) {
+            const existing = actor.get_first_child()?.content;
+            if (existing instanceof St.ImageContent && !this._pngs.has(existing)) {
+                entry.initial = existing;
+                this._pngs.set(existing, new WeakRef(entry.source));
+            }
             this._observeChild(entry);
+        }
         entry.changed = actor.connect_after('notify::gicon', () => {
             const source = actor.gicon;
             if (source === entry.source)
@@ -52,7 +53,7 @@ export class IconBindings {
             entry.source = source;
             if (same(old, this._input(entry))) {
                 if (entry.result)
-                    this._paint(entry);
+                    this.textures.paint(entry);
                 else if (!entry.target && !entry.key)
                     this._start(entry);
                 return;
@@ -69,16 +70,14 @@ export class IconBindings {
     }
 
     _observeChild(entry) {
-        if (entry.display)
-            return;
         const {actor} = entry;
-        entry.display = new IconDisplay(actor, child => {
+        entry.display ??= new IconDisplay(actor, child => {
             this._forgetInitial(entry);
             const icon = actor.gicon;
             if (icon instanceof Gio.BytesIcon && child.content instanceof St.ImageContent)
                 this._pngs.set(child.content, new WeakRef(icon));
             if (icon === entry.source && entry.result)
-                this._paint(entry);
+                this.textures.paint(entry);
         }, this._childSignal);
     }
 
@@ -94,9 +93,14 @@ export class IconBindings {
         return this._pngs.get(entry.source)?.deref() ?? entry.source;
     }
 
-    _paint(entry) {
-        this._observeChild(entry);
-        this.textures.paint(entry);
+    _show(entry, result) {
+        entry.result = result;
+        if (result) {
+            this._observeChild(entry);
+            this.textures.paint(entry);
+        } else {
+            entry.display?.clear();
+        }
     }
 
     _start(entry, initial = false) {
@@ -104,22 +108,21 @@ export class IconBindings {
         const icon = this._input(entry);
         const saved = this._index.get(id);
         const previous = saved?.original ?? saved?.image?.deref();
-        if (previous && same(icon, previous)) {
+        const matches = previous && same(icon, previous);
+        if (matches) {
             const result = saved.result?.deref();
             if (result || !saved.result) {
                 previews?.cancel(actor);
                 entry.identity = saved.identity;
                 entry.key = saved.key;
-                entry.result = result;
-                if (result)
-                    this._paint(entry);
+                this._show(entry, result);
                 return;
             }
         }
 
         if (previews)
             previews.schedule(actor, () => this._request(entry, this._input(entry)));
-        else if (initial && saved?.image && !same(icon, previous))
+        else if (initial && saved?.image && !matches)
             this._defer(entry);
         else
             this._request(entry, icon);
@@ -186,7 +189,6 @@ export class IconBindings {
             entry.key = null;
             return;
         }
-        entry.result = result;
         if (cacheable) {
             if (!this._index.has(entry.id) && this._index.size >= indexLimit)
                 this._index.delete(this._index.keys().next().value);
@@ -202,10 +204,7 @@ export class IconBindings {
             entry.key = null;
             this._index.delete(entry.id);
         }
-        if (result)
-            this._paint(entry);
-        else
-            entry.display?.clear();
+        this._show(entry, result);
     }
 
     invalidatePreviews() {
@@ -221,12 +220,12 @@ export class IconBindings {
                     this._index.delete(id);
             }
         }
+        // Source, theme and color changes invalidate the key before refresh.
+        // A matching rule or file change invalidates only its own entries.
         for (const entry of this.entries.values()) {
-            if (matches) {
-                if (!matches(entry))
-                    continue;
-                entry.key = null;
-            }
+            if (matches ? !matches(entry) : entry.key)
+                continue;
+            entry.key = null;
             if (!entry.previews?.has(entry.actor))
                 this._request(entry, this._input(entry));
         }

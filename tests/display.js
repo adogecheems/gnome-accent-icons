@@ -88,8 +88,12 @@ const blue = {}, pink = {}, green = {}, external = {};
     const replacement = new Child(green);
     actor.replace(replacement);
     display.show(pink);
-    display.destroy();
+    display.clear();
     check(replacement.content === green, 'A dead child supplied the replacement’s original');
+    display.show(pink);
+    display.destroy(false);
+    check(replacement.writes === 3, 'Repainted a disappearing actor');
+    check(!replacement.handlers.size && !actor.handlers.size, 'Destroy leaked a display listener');
 }
 
 {
@@ -111,7 +115,7 @@ const blue = {}, pink = {}, green = {}, external = {};
 }
 
 // Content ownership can change without replacing the entire St.Icon.
-for (const clear of [true, false]) {
+{
     const child = new Child(blue);
     const actor = new Icon(child);
     const display = new IconDisplay(actor, () => {});
@@ -119,8 +123,6 @@ for (const clear of [true, false]) {
     child.content = external;
     display.show(green);
     check(child.content === external, 'Recoloring reclaimed content owned externally');
-    if (clear)
-        display.clear();
     display.destroy();
     check(child.content === external, 'Overwrote externally installed content');
 }
@@ -185,38 +187,18 @@ for (const clear of [true, false]) {
     check(!child.handlers.size && !actor.handlers.size, 'Fallback signal leaked');
 }
 
-for (const original of [null, blue]) {
-    const child = new Child(original);
-    const actor = new Icon(child);
-    const display = new IconDisplay(actor, () => {});
-    if (original)
-        display.show(pink);
-    // St.Icon can destroy the old child before notifying first-child.
-    child.destroy();
-    actor.replace(null);
-    display.destroy();
-    check(!actor.handlers.size, 'Parent still observed after child destruction');
-}
-
 {
-    const waiting = new Child(null);
-    const actor = new Icon(waiting);
+    const placeholder = new Child(null);
+    const actor = new Icon(placeholder);
     let calls = 0;
     const display = new IconDisplay(actor, () => calls++);
+    placeholder.destroy();
+    const waiting = new Child(null);
+    actor.replace(waiting);
     display.destroy();
     waiting.content = blue;
     actor.replace(new Child(green));
     check(!calls && !waiting.handlers.size && !actor.handlers.size, 'Update survived display destruction');
-}
-
-{
-    const child = new Child(blue);
-    const actor = new Icon(child);
-    const display = new IconDisplay(actor, () => {});
-    display.show(pink);
-    display.destroy(false);
-    check(child.writes === 1, 'Repainted a disappearing actor');
-    check(!child.handlers.size && !actor.handlers.size, 'Destroy leaked a display listener');
 }
 
 print(checks + ' display checks passed');

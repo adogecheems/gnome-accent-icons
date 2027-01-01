@@ -27,12 +27,16 @@ export function createLocations(track, release) {
     function prepareGrid() {
         if (idle)
             return;
-        let i = 0;
+        // Folders occupy slots but need no application artwork here.
+        let i = 0, remaining = 48;
         idle = GLib.idle_add(GLib.PRIORITY_LOW, () => {
             const items = view.getAllItems();
-            while (i < Math.min(48, items.length)) {
+            while (i < items.length && remaining) {
                 const item = items[i++];
-                if (item instanceof AppIcon && !item.icon.icon) {
+                if (!(item instanceof AppIcon))
+                    continue;
+                remaining--;
+                if (!item.icon.icon) {
                     item.icon.ensure_style();
                     return GLib.SOURCE_CONTINUE;
                 }

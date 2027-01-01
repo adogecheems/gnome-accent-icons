@@ -43,7 +43,7 @@ Choose a color in **Settings → Appearance**. Icons share similar background to
 - **Color and shading** come from the artwork in each icon. The extension recolors related fills, shadows and highlights together while keeping white lettering and distinct colored badges legible. It works without a specific icon theme, application name or icon shape.
 - **Simple icons** use contrasting tones for foreground and background to keep lettering and fine lines legible. Transparent edges stay intact.
 - **Single-color symbols on dark gray backgrounds** can switch to a dark symbol on a light background in light mode. White strokes that touch the background and layered shadows favor a deeper tone. In dark mode, the symbol brightens against the darker background.
-- **Two main colors** can become two shades of the system accent. Solid areas count as colors. Blended edges and small status dots do not count as additional colors.
+- **Two main colors** can become two shades of the system accent. The extension identifies the background separately and groups related colors in a gradient, even when one layer partly covers another.
 - **Logos with three or more main colors** keep their artwork. A distinct background can follow the accent whether it starts out white, gray or colored. Photos and low-contrast designs may stay unchanged.
 - **Keep original colors** lets you exclude an app. Search for it in preferences and turn on its switch. Turn the switch off to resume automatic coloring. If that app appears in the preview, its icon updates too.
 
@@ -59,7 +59,7 @@ Accent Icons rendered these previews on its own. The artwork depends on your the
 
 GNOME chooses the icon size. Recently decoded originals can also serve other accents.
 
-- **App grid** prepares up to 48 entries during idle time. It skips icons that GNOME has already created. The extension remembers which icons to leave alone and reuses that decision across locations while the source and settings match.
+- **App grid** prepares icons for up to 48 apps during idle time. Folders do not count toward this limit. Icons that GNOME already created are left in place. The extension remembers which icons to leave alone and reuses that decision across locations while the source and settings match.
 - **Window previews** use a matching texture immediately when you open the overview. When no matching result is available, GNOME may show the original icon until the transition ends. Closing the preview cancels deferred work.
 - **Display** changes the content of each icon widget while preserving the original icon source and GNOME sizing. A cache of up to 256 textures and 16 MiB of pixels allows reuse when the artwork, size and scale match. Changing the icon theme or disabling the extension clears this cache.
 - **Memory** holds up to 256 results and 12 MiB of PNG data. A separate on-demand cache holds up to 128 decoded originals and 16 MiB of pixel data. Changing icon themes clears both.

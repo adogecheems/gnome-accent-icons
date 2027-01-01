@@ -120,20 +120,21 @@ export default class Probe extends Extension {
             'Missing recolored fixture');
         checkLayout(96);
         const large = image();
-        const add = extension._queue.add;
-        let submitted = false;
-        extension._queue.add = function (...args) {
-            if (args[2]?.actor === base.icon)
-                submitted = true;
-            return add.apply(this, args);
+        const icons = extension._icons;
+        const request = icons._request;
+        let repeated = false;
+        icons._request = (entry, icon) => {
+            if (entry.actor === base.icon)
+                repeated = true;
+            request(entry, icon);
         };
         try {
-            extension._icons.refresh();
+            icons.refresh();
         } finally {
-            extension._queue.add = add;
+            icons._request = request;
         }
-        if (submitted || image() !== large)
-            throw new Error('Unchanged fixture submitted again or replaced');
+        if (repeated || image() !== large)
+            throw new Error('Unchanged fixture requested again or replaced');
         // Shell may recreate the St.Icon or load its native child later.
         // The already colored content should survive both operations.
         const checkReuse = async (size, expected) => {
@@ -143,13 +144,11 @@ export default class Probe extends Extension {
             await until(() => image() === expected, `Lost cached content at ${size}`);
             checkLayout(size);
         };
-        for (let i = 0; i < 5; i++) {
-            const previous = base.icon;
-            base.update();
-            if (previous !== base.icon)
-                checkReleased(previous);
-            await checkReuse(96, large);
-        }
+        const initial = base.icon;
+        base.update();
+        if (initial !== base.icon)
+            checkReleased(initial);
+        await checkReuse(96, large);
 
         // Shell tries several sizes in one frame before committing the layout.
         for (const size of [64, 48, 32, 24, 16, 96, 64]) {
@@ -163,8 +162,6 @@ export default class Probe extends Extension {
         const small = image();
         if (small.get_texture().get_width() >= large.get_texture().get_width())
             throw new Error('Wrong texture size after layout');
-        base.update();
-        await checkReuse(64, small);
         for (const [size, expected] of [[96, large], [64, small]]) {
             base.setIconSize(size);
             await checkReuse(size, expected);

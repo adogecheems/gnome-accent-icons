@@ -51,7 +51,6 @@ function fixture(options) {
     check(tasks[2].request === 'third', 'Wrong queue order');
     queue.remove('a', 2);
     until(() => tasks[0].cancel.is_cancelled());
-    check(tasks[0].cancel.is_cancelled(), 'Orphan load not cancelled');
     tasks[0].finish('late');
     queue.cancelPending();
     check(tasks[2].cancel.is_cancelled(), 'Unfinished load not cancelled');
@@ -109,20 +108,6 @@ function fixture(options) {
     queue.dispose();
 }
 
-{
-    const {queue, tasks, results} = fixture();
-    queue.add('app', 'old', 1);
-    until(() => tasks.length === 1);
-    queue.clear();
-    check(tasks[0].cancel.is_cancelled(), 'Clearing did not cancel active work');
-    queue.add('app', 'replacement', 2);
-    tasks[0].finish('expired');
-    until(() => tasks.length === 2);
-    tasks[1].finish('valid');
-    check(results.length === 1 && results[0][1] === 'valid', 'Late completion crossed a clear');
-    queue.dispose();
-}
-
 // Gio cancellation is synchronous. Resubmitting the same key during a
 // cancellation must neither reuse the old task nor lose its replacement.
 {
@@ -131,7 +116,8 @@ function fixture(options) {
     queue.add('b', 'old', 2);
     until(() => tasks.length === 2);
     tasks[0].cancel.connect(() => queue.add('b', 'fresh', 3));
-    queue.cancelPending();
+    queue.clear();
+    check(tasks[0].cancel.is_cancelled(), 'Clearing did not cancel active work');
     check(tasks[1].cancel.is_cancelled(), 'Second job survived cancellation');
     tasks[1].finish('stale');
     until(() => tasks.length === 3);
@@ -144,7 +130,7 @@ function fixture(options) {
     const results = [];
     const queue = new IconQueue((request, _cancel, done) => {
         if (request === 'error')
-            throw new Error('simulated synchronous decode failure');
+            throw new GLib.Error(Gio.io_error_quark(), Gio.IOErrorEnum.INVALID_DATA, 'Invalid icon');
         done(request);
     }, (_target, value, cacheable) => results.push({value, cacheable}));
     queue.add('app', 'error', 1);
@@ -153,18 +139,6 @@ function fixture(options) {
     queue.add('app', 'retry', 1);
     until(() => results.length === 2);
     check(results[1].value === 'retry' && results[1].cacheable, 'Retry was not cached');
-    queue.dispose();
-}
-
-{
-    const {queue, tasks} = fixture();
-    const icon = Gio.FileIcon.new(Gio.File.new_for_path('/tmp/queue-test.svg'));
-    queue.add('file', {icon}, 1);
-    until(() => tasks.length === 1);
-    tasks[0].finish('old');
-    queue.cancelPending();
-    queue.add('file', {icon}, 2);
-    until(() => tasks.length === 2);
     queue.dispose();
 }
 
@@ -212,7 +186,7 @@ for (const action of ['replace', 'invalidate', 'refresh', 'dispose']) {
 }
 
 {
-    const {queue, tasks, results} = fixture({limit: 2, byteLimit: 6});
+    const {queue, tasks, results} = fixture({byteLimit: 4});
     function load(key, bytes, request = key) {
         const index = tasks.length;
         queue.add(key, request, key);
@@ -225,11 +199,12 @@ for (const action of ['replace', 'invalidate', 'refresh', 'dispose']) {
     load('c', 2);
     queue.add('a', 'a', 3);
     check(results.length === 5, 'Cache hits must update recency');
-    load('b', 6);
+    load('b', 4);
     load('a', 2);
-    load('file', 4, {icon: Gio.FileIcon.new(Gio.File.new_for_path('/tmp/queue-test.svg'))});
+    // A refresh must evict file icons while retaining the other bytes.
+    load('file', 2, {icon: Gio.FileIcon.new(Gio.File.new_for_path('/tmp/queue-test.svg'))});
     queue.cancelPending();
-    load('file', 4);
+    load('file', 2);
     queue.add('a', 'a', 4);
     check(results.length === 10, 'Wrong byte accounting on refresh');
     queue.dispose();

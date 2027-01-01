@@ -77,7 +77,7 @@ function family(a) {
     const open = perimeter > 5.35 * Math.sqrt(visible);
     const multiple = other > primary * .40 || other > visible * .235;
     return {angle: center * 5, visible, fraction: primary / visible, other: other / visible,
-        open, multiple};
+        open, multiple, bins};
 }
 
 // A long antialiased boundary can be more frequent than a small emblem.
@@ -163,7 +163,7 @@ function samples({data, w, h, row, threshold}, group, field) {
 
 // Hue outliers include interpolated edges and shades. Require two distinct
 // families with solid interiors before changing an exposed or framed mark.
-function secondPaint({swatches, base}, group) {
+function secondPaint({swatches, base}, group, field) {
     const a = direction(base);
     const colors = swatches.filter(s => spread(s.color) >= 40);
     const second = colors.find(s => separation(direction(s.color), a) > 24);
@@ -187,9 +187,61 @@ function secondPaint({swatches, base}, group) {
     // A small status light beside a larger neutral glyph is an accessory.
     // Two little colored bars on a detailed neutral illustration are, too.
     const neutrals = swatches.filter(s => spread(s.color) < 40 && s.area > small);
-    if ((neutrals.length && small < large * .30) || neutrals.length > 2)
+    // A broad exterior plate frames both paints. A narrow rim, in
+    // contrast, can surround a colored panel with its own status light.
+    const plate = neutrals.length === 1 && colors.length === 2 && field &&
+        neutrals[0].area > large && difference(neutrals[0].color, field) <= 5;
+    if (neutrals.length > 2 || (neutrals.length && small < large * .30 && !plate))
         return null;
     return second.color;
+}
+
+// A shaded layer can be visible only in narrow strips, with no repeated
+// RGB value. Split the circular hue histogram at gaps between paints.
+// Small holes inside a ramp are common where another layer covers it.
+function shadedPair({bins, visible, fraction, other}, {swatches}, field) {
+    if (field && spread(field) >= 40)
+        return null;
+    // Separate solid colors are stronger evidence than overlapping
+    // hue ranges. Do not merge a third pigment into a shaded layer.
+    const paints = swatches.filter(s => spread(s.color) >= 40);
+    if (paints.filter(s => s.area >= .01).length > 2 ||
+        paints.reduce((n, s) => n + s.area, 0) > (fraction + other) * .85)
+        return null;
+    const minCount = Math.max(2, visible * .001);
+    const peaks = [];
+    for (let i = 0; i < bins.length; i++) {
+        if (bins[i] >= minCount)
+            peaks.push(i);
+    }
+    const gaps = peaks.map((start, i) => ({
+        start, width: start - (i ? peaks[i - 1] : peaks.at(-1) - bins.length),
+    })).sort((x, y) => y.width - x.width);
+    if (gaps.length < 2 || gaps[1].width < 9 || gaps[2]?.width > 9)
+        return null;
+
+    function band(start, end) {
+        let count = 0, last = start;
+        for (const i of peaks) {
+            const at = i < start ? i + bins.length : i;
+            if (at < end) {
+                last = Math.max(last, at);
+                count += bins[i];
+            }
+        }
+        return {angle: (start + last) * 2.5 % 360, span: (last - start) * 5, count};
+    }
+    const [a, b] = [gaps[0].start, gaps[1].start].sort((x, y) => x - y);
+    const bands = [band(a, b), band(b, a + bins.length)].sort((x, y) => y.count - x.count);
+    const [main, side] = bands;
+    if (paints.length > 2 && paints.some(({color}) =>
+        bands.every(band => separation(direction(color), band.angle) > 22)))
+        return null;
+    if (side.count < Math.max(visible * .022, main.count * .12) ||
+        bands.some(s => s.span > 90) || Math.max(main.span, side.span) < 15)
+        return null;
+
+    return bands;
 }
 
 export function paintProfile(a, field) {
@@ -197,10 +249,13 @@ export function paintProfile(a, field) {
     if (!group)
         return null;
     const sample = samples(a, group, field);
-    if (sample && !sample.gradient && group.other >= .015) {
-        const duo = secondPaint(sample, group);
+    if (sample && group.other >= .015) {
+        const duo = !sample.gradient && secondPaint(sample, group, field);
         if (duo)
             return {...sample, duo, field};
+        const bands = shadedPair(group, sample, field);
+        if (bands)
+            return {...sample, bands, field};
     }
     if (group.fraction < .08 || group.fraction + group.other < .085)
         return null;
@@ -362,6 +417,32 @@ function vivid(c) {
     const boost = .28 * clamp((spread(c) - 46) / 76);
     const y = level(c);
     return c.map(v => Math.max(0, Math.min(255, v + (v - y) * boost)));
+}
+
+// Keep the luminance of shaded detail relative to each paint. Paper,
+// lettering and outlines retain their own tones.
+function shadedMapper({bands, field}, palette, dark) {
+    const [paper, ink] = palette;
+    const face = accentFace(palette, dark);
+    const backing = field && level(field) < 128 ? ink : paper;
+    const rear = backing === ink ? mix(face, paper, .55) : mix(ink, face, .26);
+    const [main, side] = bands;
+    return c => {
+        if (field && difference(c, field) <= 4)
+            return backing;
+        const chroma = spread(c);
+        if (chroma < 28)
+            return c;
+        const h = direction(c);
+        const primary = separation(h, main.angle) < separation(h, side.angle);
+        const band = primary ? main : side;
+        if (separation(h, band.angle) > band.span / 2 + 15)
+            return c;
+        const target = primary ? face : rear;
+        const light = level(c);
+        const shade = mix(target, light < 128 ? ink : white, Math.abs(light - 128) / 280);
+        return mix([light, light, light], shade, clamp(chroma / 140));
+    };
 }
 
 // Reserve contrast for the surrounding paper or dark backing. Assign two
@@ -620,7 +701,8 @@ function limits(levels, count) {
 }
 
 export function paintIcon(buf, profile, palette, dark, threshold = 128) {
-    const transform = profile.duo ? duoMapper(profile, palette, dark) : mapper(profile, palette, dark);
+    const makeMapper = profile.bands ? shadedMapper : profile.duo ? duoMapper : mapper;
+    const transform = makeMapper(profile, palette, dark);
     const data = buf.get_pixels().slice();
     const {width, height, rowstride} = buf;
     const colors = new Map();

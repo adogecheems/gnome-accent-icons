@@ -28,8 +28,7 @@ export default class AccentIcons extends Extension {
 
         this._settings.connectObject('changed::excluded', () => this._updateExclusions(), this);
         St.TextureCache.get_default().connectObject('icon-theme-changed', () => this._reload(true), this);
-        const reload = () => this._reload();
-        this._context.connectObject('notify::scale-factor', reload, this);
+        this._context.connectObject('notify::scale-factor', () => this._reload(), this);
         const colorsChanged = () => {
             const next = readAccent(this._system);
             if (this._timer || next?.name !== this._accent?.name || next?.dark !== this._accent?.dark)
@@ -117,7 +116,7 @@ export default class AccentIcons extends Extension {
             }
         }
         if (!identity) {
-            if (entry.target || entry.identity || entry.result)
+            if (entry.identity)
                 this._icons.submit(entry);
             return;
         }

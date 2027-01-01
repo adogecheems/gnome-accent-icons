@@ -269,9 +269,10 @@ export function choose(a, accent) {
     // A shaded illustration can have as many levels as a photograph.
     // Let a narrow, strongly saturated gradient through only if nearby
     // samples usually follow a smooth ramp. Do not infer it from hue alone.
-    if (!s.smooth && (s.variations > 115 || s.colors > 240) && s.flat < .20 &&
+    const detailed = !s.smooth && (s.variations > 115 || s.colors > 240) && s.flat < .20 &&
         !(s.hues > .58 && s.secondary < .01 && s.colors < 180 &&
-            s.end - s.start < 96 && smoothInterior(a)))
+            s.end - s.start < 96 && smoothInterior(a));
+    if (detailed && (s.colors > 240 || s.flat < .10))
         return null;
     const [paper, ink, main] = palettes[accent.name].map(v => [v >> 16, v >> 8 & 255, v & 255]);
     const field = findField(a);
@@ -283,6 +284,12 @@ export function choose(a, accent) {
     const background = accent.dark ? ink : paper;
     const mark = accent.dark ? mix(paper, white, .36) : strong;
     const palette = [paper, ink, main];
+    if (detailed) {
+        // Fine neutral outlines can push an otherwise simple pair of
+        // gradients past the detail limit. Require both distinct bands.
+        const profile = paintProfile(a, field);
+        return profile?.bands ? {profile, palette, dark: accent.dark} : null;
+    }
     const strokes = findStrokes(a, s, field, palette, accent.dark);
     if (strokes)
         return {strokes};

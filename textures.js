@@ -22,21 +22,18 @@ export class Textures {
         return {key: `${size}:${scale}:${resourceScale}`, size, scale, resourceScale};
     }
 
-    _reuse(record) {
-        this._lru.delete(record);
-        this._lru.add(record);
-        return record.image;
-    }
-
     paint(entry) {
         const {actor, result: png} = entry;
         const {key, size, scale, resourceScale} = this._size(actor);
         const entries = this._entries.get(png) ?? new Map();
         let job = entries.get(key);
-        if (!job || this._pending.get(actor) !== job)
+        const pending = this._pending.get(actor);
+        if (pending && pending !== job)
             this.cancel(actor);
         if (job?.image) {
-            entry.display.show(this._reuse(job));
+            this._lru.delete(job);
+            this._lru.add(job);
+            entry.display.show(job.image);
             return;
         }
         if (!job) {
@@ -57,8 +54,10 @@ export class Textures {
                 return GLib.SOURCE_REMOVE;
             });
         }
-        job.targets.set(actor, entry);
-        this._pending.set(actor, job);
+        if (pending !== job) {
+            job.targets.set(actor, entry);
+            this._pending.set(actor, job);
+        }
         if (job.loader.content) {
             this._finish(job, job.loader.content);
         } else if (entry.previews || actor.mapped) {

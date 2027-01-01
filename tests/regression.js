@@ -232,6 +232,28 @@ for (const input of [split, pair, smallPair]) {
         }
     }
 }
+// Check both layers, not just the exterior. A small solid panel can
+// belong to the symbol, and an occluded gradient has few exact repeats.
+const overlap = fixture(64, 64, (x, y) => {
+    if (x >= 10 && x < 54 && y >= 23 && y < 47)
+        return [77, 85, 201, 255];
+    return x >= 20 && x < 48 && y >= 17 && y < 23 ? [121, 185, 244, 255] : gray;
+});
+const shaded = fixture(64, 64, (x, y) => {
+    if (y < 10 || y >= 54 || x < 8 || x >= 56)
+        return gray;
+    if (x < 14)
+        return [40 + 2 * y, 130, 220, 255];
+    return y < 34 ? [230, 98 - x, x, 255] : paper;
+});
+for (const [source, x, y] of [[overlap, 30, 19], [shaded, 11, 30]]) {
+    const pink = decode(tint(source, {name: 'pink'})).get_pixels();
+    const green = decode(tint(source, {name: 'green'})).get_pixels();
+    for (const [u, v] of [[3, 3], [30, 26], [x, y]])
+        check(rgbAt(pink, u, v)[0] > rgbAt(pink, u, v)[1] &&
+            rgbAt(green, u, v)[1] > rgbAt(green, u, v)[0], 'both layers and field follow accent');
+    check(contrast(rgbAt(pink, x, y), rgbAt(pink, 30, 26)) > 40, 'overlapping layers remain distinct');
+}
 const photo = fixture(64, 64, (x, y) => {
     const k = (x * 89 + y * 31 + x * y * 11) % 150;
     return [k + 60, k + 43, k + 106, 255];
